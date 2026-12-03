@@ -2,6 +2,7 @@
 
 | Data | Materia | Lezione | Esercizi |
 |---|---|---|---|
+| 2026-12-02 | fisica | [Onde e Fenomeni Ondulatori](2026-12-02-onde-e-fenomeni-ondulatori.md) |  |
 | 2026-11-17 | fisica | [Secondo principio della termodinamica ed entropia](2026-11-17-secondo-principio-termodinamica-entropia.md) | 3 |
 | 2026-11-09 | fisica | [Termodinamica: Ciclo Termodinamico e Rendimento](2026-11-09-termodinamica-ciclo-termodinamico-rendimento.md) | 2 |
 | 2026-11-03 | fisica | [Verifica di Fisica sulla Termodinamica](2026-11-03-verifica-di-fisica-termodinamica.md) | 1, 2, 3, 4, 5, 6 |
@@ -65,6 +66,7 @@
 - **esponenziali**: [2026-07-22](2026-07-22-equazioni-esponenziali.md)
 - **geometria analitica e calcolo integrale**: [2026-04-18](2026-04-18-geometria-analitica-calcolo-integrale.md)
 - **grafici di funzioni esponenziali e trasformazioni geometriche**: [2026-05-11](2026-05-11-studio-e-trasformazioni-di-funzioni-esponenziali.md)
+- **onde e fenomeni ondulatori**: [2026-12-02](2026-12-02-onde-e-fenomeni-ondulatori.md)
 - **termodinamica**: [2026-11-17](2026-11-17-secondo-principio-termodinamica-entropia.md), [2026-04-29](2026-04-29-gas-perfetti-leggi-gas-analisi-dimensionale.md)
 - **termologia**: [2026-02-16](2026-02-16-calore-e-capacita-termica.md)
 
@@ -105,6 +107,7 @@
 - Dimenticare il dominio di esistenza del radicale (C.E.) quando si parametrizzano le intersezioni con rette parallele
 - Dimenticare le condizioni di esistenza (C.E.) nello studio del segno
 - Errata applicazione delle proprietà delle potenze nel prodotto tra esponenti
+- Errata distribuzione del coseno rispetto alla differenza: cos(Kx - wt) diverso da cos(Kx) - cos(wt)
 - Non considerare il valore assoluto o le condizioni di accettabilità (es. $d > 0$) per i parametri geometrici.
 - Sbagliare il segno del vettore di traslazione quando si spostano gli assi
 - Scambiare il semiasse maggiore con quello minore nell'impostare l'equazione dell'ellisse
