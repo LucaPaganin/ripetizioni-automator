@@ -2,6 +2,7 @@
 
 | Data | Materia | Lezione | Esercizi |
 |---|---|---|---|
+| 2026-12-07 | matematica | [Funzioni trigonometriche e identita fondamentali](2026-12-07-funzioni-trigonometriche-e-identita-fondamentali.md) | 1, 2, 3 |
 | 2026-12-02 | fisica | [Onde e Fenomeni Ondulatori](2026-12-02-onde-e-fenomeni-ondulatori.md) |  |
 | 2026-11-17 | fisica | [Secondo principio della termodinamica ed entropia](2026-11-17-secondo-principio-termodinamica-entropia.md) | 3 |
 | 2026-11-09 | fisica | [Termodinamica: Ciclo Termodinamico e Rendimento](2026-11-09-termodinamica-ciclo-termodinamico-rendimento.md) | 2 |
@@ -62,6 +63,7 @@
 - **Studio di funzione**: [2026-01-27](2026-01-27-studio-di-funzione-con-radice-e-disequazioni-irrazionali.md)
 - **Studio di funzioni esponenziali e trasformazioni geometriche elementari**: [2026-09-04](2026-09-04-grafici-funzioni-esponenziali-trasformazioni.md)
 - **Termodinamica**: [2026-11-09](2026-11-09-termodinamica-ciclo-termodinamico-rendimento.md), [2026-11-03](2026-11-03-verifica-di-fisica-termodinamica.md), [2026-11-02](2026-11-02-principi-termodinamica-ciclo-di-carnot.md), [2026-05-18](2026-05-18-modello-microscopico-temperatura-termodinamica.md)
+- **Trigonometria**: [2026-12-07](2026-12-07-funzioni-trigonometriche-e-identita-fondamentali.md)
 - **Vettori, Prodotto scalare e vettoriale, Urti elastici**: [2026-01-21](2026-01-21-vettori-e-conservazione-quantita-di-moto.md)
 - **esponenziali**: [2026-07-22](2026-07-22-equazioni-esponenziali.md)
 - **geometria analitica e calcolo integrale**: [2026-04-18](2026-04-18-geometria-analitica-calcolo-integrale.md)
