@@ -1,4 +1,4 @@
-"""Sincronizza i PDF delle ripetizioni da Google Drive, li trascrive con Gemini
+"""Sincronizza i PDF delle ripetizioni da Google Drive, li trascrive con un LLM (DeepSeek o Gemini)
 e genera pagine Markdown per il sito MkDocs.
 
 Struttura attesa su Drive:
@@ -8,10 +8,12 @@ Le cartelle che iniziano con "_" vengono ignorate.
 Variabili d'ambiente:
     (credenziali)    ADC da google-github-actions/auth (WIF), oppure GDRIVE_SA_JSON
     DRIVE_ROOT_ID    ID della cartella radice (es. "Classroom")
+    LLM_PROVIDER     "deepseek" (default) oppure "gemini"
+    LLM_MODEL        modello (default: deepseek-flash / gemini-flash-latest; GEMINI_MODEL vale ancora)
+    DEEPSEEK_API_KEY chiave API DeepSeek (a consumo, serve credito prepagato)
     GEMINI_API_KEY   chiave API Gemini (free tier va bene)
-    GEMINI_MODEL     modello (default: gemini-flash-latest)
     MAX_FILES        PDF massimi da elaborare per run (default: 15)
-    DRY_RUN          "1" = elenca cosa farebbe senza chiamare Gemini
+    DRY_RUN          "1" = elenca cosa farebbe senza chiamare il modello
 """
 
 from __future__ import annotations
@@ -175,7 +177,7 @@ def download(svc, file_id: str) -> bytes:
     return buf.getvalue()
 
 
-# ---------------------------------------------------------------- Gemini
+# ---------------------------------------------------------------- modello
 
 class RateLimited(Exception):
     pass
@@ -185,59 +187,118 @@ class ConfigError(Exception):
     """Errore che si ripeterebbe su ogni file (modello inesistente, chiave non valida...)."""
 
 
+PROVIDER = (os.environ.get("LLM_PROVIDER") or "deepseek").lower()
+DEFAULT_MODEL = {"deepseek": "deepseek-flash", "gemini": "gemini-flash-latest"}
+TRANSIENT = (500, 502, 503, 504)
+
+
+def model_name() -> str:
+    return os.environ.get("LLM_MODEL") or os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL[PROVIDER]
+
+
 _client = None
 
 
-def gemini():
-    """Client Gemini condiviso e nome del modello."""
-    from google import genai
-    from google.genai import types
-
+def client():
     global _client
     if _client is None:
-        # v1beta: è la versione che espone tutti i modelli e gli alias "-latest";
-        # da google-genai 3.x il default è v1, dove molti modelli risultano 404.
-        _client = genai.Client(
-            api_key=os.environ["GEMINI_API_KEY"],
-            http_options=types.HttpOptions(api_version="v1beta"),
-        )
-    return _client, os.environ.get("GEMINI_MODEL") or "gemini-flash-latest"
+        if PROVIDER == "deepseek":
+            from openai import OpenAI
+
+            _client = OpenAI(api_key=os.environ["DEEPSEEK_API_KEY"], base_url="https://api.deepseek.com")
+        elif PROVIDER == "gemini":
+            from google import genai
+            from google.genai import types
+
+            # v1beta: è la versione che espone tutti i modelli e gli alias "-latest";
+            # da google-genai 3.x il default è v1, dove molti modelli risultano 404.
+            _client = genai.Client(
+                api_key=os.environ["GEMINI_API_KEY"],
+                http_options=types.HttpOptions(api_version="v1beta"),
+            )
+        else:
+            raise ConfigError(f"LLM_PROVIDER sconosciuto: {PROVIDER}")
+    return _client
 
 
-def generate(**kwargs):
-    """generate_content con nuovi tentativi sugli errori temporanei di Gemini
-    (500/503/504, es. "model is currently experiencing high demand")."""
-    from google.genai import errors
+def pdf_pages_png(pdf: bytes, max_pixels: int = 1_300_000) -> list[bytes]:
+    """DeepSeek accetta immagini, non PDF: ogni pagina diventa un PNG già alla risoluzione
+    a cui il modello la ridimensionerebbe (~1.3 Mpx), così non si manda peso inutile."""
+    import pymupdf as fitz
 
-    client, model = gemini()
+    pages = []
+    with fitz.open(stream=pdf, filetype="pdf") as doc:
+        for page in doc:
+            w, h = page.rect.width, page.rect.height
+            zoom = (max_pixels / (w * h)) ** 0.5
+            pages.append(page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False).tobytes("png"))
+    return pages
+
+
+def _error_code(e: Exception) -> int | None:
+    return getattr(e, "status_code", None) or getattr(e, "code", None)
+
+
+def ask(prompt: str, pdf: bytes | None = None, temperature: float = 0.0) -> str:
+    """Una richiesta al modello (testo + eventuale PDF), con nuovi tentativi sugli errori
+    temporanei (500/503/504, es. "model is currently experiencing high demand").
+    Solleva RateLimited su 429 e ConfigError su errori che si ripeterebbero su ogni file."""
     waits = [30, 90]
     for attempt in range(len(waits) + 1):
         try:
-            return client.models.generate_content(model=model, **kwargs)
-        except errors.APIError as e:
-            if getattr(e, "code", None) not in (500, 503, 504) or attempt == len(waits):
+            return _ask_once(prompt, pdf, temperature)
+        except (RateLimited, ConfigError):
+            raise
+        except Exception as e:
+            code = _error_code(e)
+            if code == 429:
+                raise RateLimited(str(e)) from e
+            if code in (401, 402, 403, 404):  # 402 = credito DeepSeek esaurito
+                raise ConfigError(f"{PROVIDER} / modello '{model_name()}': {e}") from e
+            if code not in TRANSIENT or attempt == len(waits):
                 raise
-            print(f"  Gemini non disponibile ({e.code}), riprovo tra {waits[attempt]}s")
+            print(f"  {PROVIDER} non disponibile ({code}), riprovo tra {waits[attempt]}s")
             time.sleep(waits[attempt])
+    raise AssertionError("unreachable")
+
+
+def _ask_once(prompt: str, pdf: bytes | None, temperature: float) -> str:
+    if PROVIDER == "gemini":
+        from google.genai import types
+
+        contents = ([types.Part.from_bytes(data=pdf, mime_type="application/pdf")] if pdf else []) + [prompt]
+        resp = client().models.generate_content(
+            model=model_name(), contents=contents,
+            config=types.GenerateContentConfig(temperature=temperature),
+        )
+        return resp.text or ""
+
+    import base64
+
+    content = [
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(png).decode()}}
+        for png in (pdf_pages_png(pdf) if pdf else [])
+    ] + [{"type": "text", "text": prompt}]
+    resp = client().chat.completions.create(
+        model=model_name(), temperature=temperature,
+        messages=[{"role": "user", "content": content}],
+    )
+    return resp.choices[0].message.content or ""
+
+
+def parse_json_list(text: str) -> list:
+    """Array JSON dalla risposta, tollerando ```json ... ``` attorno o un oggetto che lo contiene."""
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text)
+    data = json.loads(text or "[]")
+    if isinstance(data, dict):
+        data = next((v for v in data.values() if isinstance(v, list)), [])
+    return data if isinstance(data, list) else []
 
 
 def transcribe(pdf: bytes) -> str:
-    from google.genai import types, errors
-
-    _, model = gemini()
-    try:
-        resp = generate(
-            contents=[types.Part.from_bytes(data=pdf, mime_type="application/pdf"), PROMPT],
-            config=types.GenerateContentConfig(temperature=0.2),
-        )
-    except errors.APIError as e:
-        code = getattr(e, "code", None)
-        if code == 429:
-            raise RateLimited(str(e)) from e
-        if code in (401, 403, 404):
-            raise ConfigError(f"modello '{model}': {e}") from e
-        raise
-    return resp.text or ""
+    return ask(PROMPT, pdf=pdf, temperature=0.2)
 
 
 # ---------------------------------------------------------------- revisione
@@ -246,20 +307,11 @@ REVIEW_PROMPT = (ROOT / "pipeline" / "review_prompt.md").read_text(encoding="utf
 
 
 def review_md(pdf: bytes, body: str) -> str:
-    """Seconda passata: Gemini rilegge PDF + trascrizione da revisore e restituisce solo
+    """Seconda passata: il modello rilegge PDF + trascrizione da revisore e restituisce solo
     correzioni puntuali {originale, corretto, motivo}. Si applicano quelle il cui testo
     originale compare una e una sola volta, così non può riscrivere la pagina a caso."""
-    from google.genai import types
-
     try:
-        resp = generate(
-            contents=[
-                types.Part.from_bytes(data=pdf, mime_type="application/pdf"),
-                REVIEW_PROMPT + "\n\n--- TRASCRIZIONE DA REVISIONARE ---\n\n" + body,
-            ],
-            config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"),
-        )
-        fixes = json.loads(resp.text or "[]")
+        fixes = parse_json_list(ask(REVIEW_PROMPT + "\n\n--- TRASCRIZIONE DA REVISIONARE ---\n\n" + body, pdf=pdf))
     except Exception as e:  # la revisione è un miglioramento: se fallisce si tiene la trascrizione
         print(f"  revisione non riuscita: {e}", file=sys.stderr)
         return body
@@ -330,20 +382,14 @@ Formule ed errori:
 
 
 def repair_math(md: str, rounds: int = 2) -> str:
-    """Fa correggere a Gemini solo le formule non valide e applica le correzioni che passano KaTeX."""
-    from google.genai import types
-
+    """Fa correggere al modello solo le formule non valide e applica le correzioni che passano KaTeX."""
     for _ in range(rounds):
         bad = invalid_math(md)
         if not bad:
             return md
-        print(f"  {len(bad)} formule non valide, chiedo la correzione a Gemini")
+        print(f"  {len(bad)} formule non valide, chiedo la correzione al modello")
         try:
-            resp = generate(
-                contents=[REPAIR_PROMPT + json.dumps(bad, ensure_ascii=False, indent=1)],
-                config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json"),
-            )
-            fixes = json.loads(resp.text or "[]")
+            fixes = parse_json_list(ask(REPAIR_PROMPT + json.dumps(bad, ensure_ascii=False, indent=1)))
         except Exception as e:  # la pagina si salva comunque: KaTeX mostra in rosso solo la formula rotta
             print(f"  correzione formule non riuscita: {e}", file=sys.stderr)
             return md
@@ -444,11 +490,12 @@ def main() -> int:
             pdf = download(svc, f["id"])
             md = transcribe(pdf)
         except RateLimited:
-            print("Limite di richieste Gemini raggiunto: riprendo al prossimo run.")
+            print(f"Limite di richieste {PROVIDER} raggiunto: riprendo al prossimo run.")
             break
         except ConfigError as e:
-            print(f"Errore di configurazione Gemini, interrompo: {e}", file=sys.stderr)
-            print("Controlla GEMINI_API_KEY e GEMINI_MODEL (es. gemini-flash-latest).", file=sys.stderr)
+            print(f"Errore di configurazione, interrompo: {e}", file=sys.stderr)
+            print("Controlla LLM_PROVIDER, LLM_MODEL e la chiave API (DEEPSEEK_API_KEY / GEMINI_API_KEY)"
+                  " e, per DeepSeek, il credito residuo.", file=sys.stderr)
             write_indexes()
             return 1
         except Exception as e:  # un file rotto non deve bloccare gli altri
